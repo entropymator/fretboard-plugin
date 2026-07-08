@@ -1,3 +1,4 @@
+import QtQuick 2.6
 import Muse.Dock 1.0 as MUDock
 
 MUDock.DockPanelView {
@@ -5,10 +6,11 @@ MUDock.DockPanelView {
 
     property var root: null
     property var mscore: null
+    property string panelObjectName: ""
     readonly property var fretboard: fretcomponent
 
-    objectName: pluginPanelObjectName
-    title: "Fretboard"
+    objectName: panelObjectName
+    title: "Drum Kit Visualizer"
 
     height: fretcomponent.implicitHeight
     minimumHeight: root.horizontalPanelMinHeight
@@ -23,7 +25,7 @@ MUDock.DockPanelView {
     dropDestinations: root.horizontalPanelDropDestinations
     navigationSection: root.navigationPanelSec(dockPanelView.location)
 
-    FretboardComponent {
+    DrumKitComponent {
         id: fretcomponent
         anchors.fill: parent
         mscore: dockPanelView.mscore
