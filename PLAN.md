@@ -162,6 +162,11 @@ Notes:
 - Track changes now trigger a fresh scan automatically.
 - The scan status distinguishes `Not scanned`, scanned hits, and scanned-with-no-hits states.
 - Scan results are cleared when switching scores to avoid stale hit counts.
+- Scan now discovers supported extra GM cymbals in the selected track and adds them to the rendered kit for that scan only.
+- The first dynamic cymbal set is `China` (pitch 52), `Ride Bell` (53), `Splash` (55), `Crash 2` (57), and `Ride 2` (59).
+- Auxiliary percussion such as tambourine, cowbell, bongos, congas, blocks, and triangles remains unsupported and continues to show in the side panel.
+- After the first test did not show a new cymbal, scan storage was changed to snapshot note pitches instead of retaining MuseScore `Note` wrapper objects, and targeted scan diagnostics were added to the MuseScore log.
+- Follow-up logs showed `Scan` was scanning `Violin tracks 0-3` by default. Track option rebuilding now prefers a drum/percussion/kit-labeled track when no score selection points to a specific staff.
 - This is a manual scan/navigation flow only; playback following remains Phase 5.
 
 ### Phase 5: Navigation And Sync
@@ -187,6 +192,7 @@ Notes:
 - The existing dock timer also polls `isPlaying` and `playbackPositionTick` as a fallback while playback is running.
 - Playback follow auto-scans the selected track if needed, finds scanned hit events crossed by the current playback tick, and briefly highlights the matching drum kit piece or concurrent set of pieces.
 - The normal selection polling path now pauses while playback is running so it does not overwrite playback highlights.
+- Playback highlighting now uses scan-discovered cymbals too, so a scanned `China` cymbal can light up as a real kit piece instead of appearing in Unsupported.
 
 ### Phase 6: Visual Refinement
 
@@ -198,7 +204,12 @@ Goal: make the kit readable and pleasant to use in a dock panel.
 - Make unsupported notes visible but visually secondary.
 - Update plugin title, description, README, and screenshots.
 
-Status: not started.
+Status: partially implemented.
+
+Notes:
+
+- The left-panel selected-notes kit-piece list is now clipped inside a scrollable area so it remains usable when the dock height is small.
+- Cymbals now render as circles centered inside their layout slots, with doubled visual diameter, and the scan-added cymbal slots were tightened to avoid meaningful overlap.
 
 ### Phase 7: Compatibility And Cleanup
 

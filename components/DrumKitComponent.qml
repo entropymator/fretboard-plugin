@@ -41,7 +41,7 @@ Item {
         readonly property color strokeColor: drumkit.darkMode ? "#111315" : "#8B949E"
     }
 
-    readonly property var kitPieces: [
+    readonly property var baseKitPieces: [
         { pieceId: "crash", label: "Crash", x: 0.10, y: 0.07, w: 0.24, h: 0.17, cymbal: true },
         { pieceId: "hiHat", label: "Hi-hat", x: 0.04, y: 0.36, w: 0.22, h: 0.15, cymbal: true },
         { pieceId: "tom1", label: "Tom 1", x: 0.34, y: 0.24, w: 0.17, h: 0.22, cymbal: false },
@@ -51,6 +51,8 @@ Item {
         { pieceId: "kick", label: "Kick", x: 0.48, y: 0.65, w: 0.16, h: 0.27, cymbal: false },
         { pieceId: "tom3", label: "Tom 3", x: 0.67, y: 0.58, w: 0.20, h: 0.25, cymbal: false }
     ]
+    property var dynamicKitPieces: []
+    property var kitPieces: baseKitPieces
 
     Timer {
         id: playbackHighlightTimer
@@ -68,6 +70,10 @@ Item {
             e = e.parent;
         }
         return e;
+    }
+
+    function debugLog(message) {
+        console.warn("Drum Kit Visualizer:", message);
     }
 
     function findSelectedChord() {
@@ -146,6 +152,23 @@ Item {
         });
     }
 
+    function isDrumTrackLabel(label) {
+        var normalized = ("" + label).toLowerCase();
+        return normalized.indexOf("drum") >= 0
+            || normalized.indexOf("percussion") >= 0
+            || normalized.indexOf("kit") >= 0;
+    }
+
+    function preferredTrackIndex(options) {
+        for (var i = 0; i < options.length; ++i) {
+            if (isDrumTrackLabel(options[i].label)) {
+                return i;
+            }
+        }
+
+        return options.length > 0 ? 0 : -1;
+    }
+
     function selectedTrackOption() {
         if (selectedTrackIndex < 0 || selectedTrackIndex >= trackOptions.length) {
             return null;
@@ -198,12 +221,19 @@ Item {
             addTrackOption(options, "Current selection", -1, -1);
         }
 
+        var selectedIndexWasValid = selectedTrackIndex >= 0 && selectedTrackIndex < options.length;
+        var preferredIndex = preferredTrackIndex(options);
+        var shouldPreferDrums = preferredIndex > 0
+            && (!selectedIndexWasValid || (selectedTrackIndex == 0 && !isDrumTrackLabel(options[0].label)));
+
         trackOptions = options;
-        if (selectedTrackIndex >= trackOptions.length) {
-            selectedTrackIndex = 0;
+        if (!selectedIndexWasValid || shouldPreferDrums) {
+            selectedTrackIndex = preferredIndex;
         }
 
-        selectCurrentSelectionTrack();
+        if (!selectCurrentSelectionTrack() && (!selectedIndexWasValid || shouldPreferDrums)) {
+            selectedTrackIndex = preferredTrackIndex(trackOptions);
+        }
     }
 
     function getElementTrack(element) {
@@ -224,7 +254,7 @@ Item {
 
     function selectCurrentSelectionTrack() {
         if (!score || trackOptions.length == 0) {
-            return;
+            return false;
         }
 
         var selectedElements = score.selection.elements;
@@ -238,13 +268,145 @@ Item {
             for (var j = 0; j < trackOptions.length; ++j) {
                 if (trackOptions[j].staffIndex == staffIndex) {
                     selectedTrackIndex = j;
-                    return;
+                    return true;
                 }
             }
         }
+
+        return false;
+    }
+
+    function refreshKitPieces() {
+        kitPieces = baseKitPieces.concat(dynamicKitPieces);
+    }
+
+    function clearDynamicKitPieces() {
+        dynamicKitPieces = [];
+        refreshKitPieces();
+    }
+
+    function dynamicPieceIdForPitch(pitch) {
+        return "dynamic_" + pitch;
+    }
+
+    function isDynamicCymbalPitch(pitch) {
+        switch (pitch) {
+        case 52:
+        case 53:
+        case 55:
+        case 57:
+        case 59:
+            return true;
+        default:
+            return false;
+        }
+    }
+
+    function hasDynamicPieceForPitch(pitch) {
+        var pieceId = dynamicPieceIdForPitch(pitch);
+        for (var i = 0; i < dynamicKitPieces.length; ++i) {
+            if (dynamicKitPieces[i].pieceId == pieceId) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    function dynamicCymbalLabel(pitch) {
+        switch (pitch) {
+        case 52: return "China";
+        case 53: return "Ride Bell";
+        case 55: return "Splash";
+        case 57: return "Crash 2";
+        case 59: return "Ride 2";
+        default: return getPitchName(pitch);
+        }
+    }
+
+    function dynamicCymbalLayout(pitch, fallbackIndex) {
+        switch (pitch) {
+        case 52:
+            return { x: 0.36, y: 0.04, w: 0.13, h: 0.13 };
+        case 53:
+            return { x: 0.62, y: 0.05, w: 0.08, h: 0.12 };
+        case 55:
+            return { x: 0.51, y: 0.04, w: 0.11, h: 0.11 };
+        case 57:
+            return { x: 0.22, y: 0.26, w: 0.12, h: 0.12 };
+        case 59:
+            return { x: 0.78, y: 0.26, w: 0.13, h: 0.13 };
+        default:
+            return { x: 0.30 + fallbackIndex * 0.13, y: 0.05, w: 0.11, h: 0.11 };
+        }
+    }
+
+    function makeDynamicCymbalPiece(pitch, index) {
+        var layout = dynamicCymbalLayout(pitch, index);
+        return {
+            pieceId: dynamicPieceIdForPitch(pitch),
+            label: dynamicCymbalLabel(pitch),
+            x: layout.x,
+            y: layout.y,
+            w: layout.w,
+            h: layout.h,
+            cymbal: true,
+            dynamic: true,
+            pitch: pitch
+        };
+    }
+
+    function discoverDynamicKitPieces(events) {
+        var seen = {};
+        var pitches = [];
+
+        for (var i = 0; i < events.length; ++i) {
+            var notes = events[i].notes;
+            for (var n = 0; n < notes.length; ++n) {
+                var pitch = notes[n].pitch;
+                if (isDynamicCymbalPitch(pitch) && !seen[pitch]) {
+                    seen[pitch] = true;
+                    pitches.push(pitch);
+                }
+            }
+        }
+
+        pitches.sort(function(a, b) { return a - b; });
+
+        var pieces = [];
+        for (var p = 0; p < pitches.length; ++p) {
+            pieces.push(makeDynamicCymbalPiece(pitches[p], p));
+        }
+
+        dynamicKitPieces = pieces;
+        refreshKitPieces();
+        debugLog("scan discovered dynamic cymbals: " + (pieces.length == 0 ? "none" : pitches.join(", ")));
+    }
+
+    function summarizeEventPitches(events) {
+        var seen = {};
+        var pitches = [];
+
+        for (var i = 0; i < events.length; ++i) {
+            var notes = events[i].notes;
+            for (var n = 0; n < notes.length; ++n) {
+                var pitch = notes[n].pitch;
+                if (!seen[pitch]) {
+                    seen[pitch] = true;
+                    pitches.push(pitch);
+                }
+            }
+        }
+
+        pitches.sort(function(a, b) { return a - b; });
+        return pitches.join(", ");
     }
 
     function mapPitchToPiece(pitch) {
+        if (hasDynamicPieceForPitch(pitch)) {
+            return dynamicPieceIdForPitch(pitch);
+        }
+
         switch (pitch) {
         case 35:
         case 36:
@@ -267,11 +429,8 @@ Item {
         case 46:
             return "hiHat";
         case 49:
-        case 57:
             return "crash";
         case 51:
-        case 53:
-        case 59:
             return "ride";
         default:
             return "unsupported";
@@ -385,7 +544,9 @@ Item {
 
                 var chordNotes = element.notes;
                 for (var i = 0; i < chordNotes.length; ++i) {
-                    groupedNotes[key].notes.push(chordNotes[i]);
+                    groupedNotes[key].notes.push({
+                        pitch: chordNotes[i].pitch
+                    });
                 }
             }
 
@@ -400,6 +561,7 @@ Item {
             hitEvents = [];
             currentHitIndex = -1;
             hasScannedTrack = false;
+            clearDynamicKitPieces();
             resetPlaybackFollow();
             setDisplayedNotes([]);
             return;
@@ -410,6 +572,7 @@ Item {
             hitEvents = [];
             currentHitIndex = -1;
             hasScannedTrack = false;
+            clearDynamicKitPieces();
             resetPlaybackFollow();
             updateSelection();
             return;
@@ -435,6 +598,9 @@ Item {
             events.push(makeHitEvent(group.tick, group.notes));
         }
 
+        debugLog("scan selected track: " + option.label + " tracks " + option.startTrack + "-" + option.endTrack + ", hits " + events.length);
+        debugLog("scan unique pitches: " + summarizeEventPitches(events));
+        discoverDynamicKitPieces(events);
         hitEvents = events;
         currentHitIndex = hitEvents.length > 0 ? 0 : -1;
         hasScannedTrack = true;
@@ -567,6 +733,7 @@ Item {
             hitEvents = [];
             currentHitIndex = -1;
             hasScannedTrack = false;
+            clearDynamicKitPieces();
             resetPlaybackFollow();
             rebuildTrackOptions();
             if (typeof cursor.inputStateMode !== "undefined") {
@@ -584,6 +751,7 @@ Item {
             hitEvents = [];
             currentHitIndex = -1;
             hasScannedTrack = false;
+            clearDynamicKitPieces();
             resetPlaybackFollow();
             setDisplayedNotes([]);
         }
@@ -762,6 +930,7 @@ Item {
                             ? "Playing tick " + lastPlaybackTick
                             : hitEvents.length > 0
                             ? "Hit " + (currentHitIndex + 1) + " of " + hitEvents.length + " / tick " + hitEvents[currentHitIndex].tick
+                                + (dynamicKitPieces.length > 0 ? " / +" + dynamicKitPieces.length + " cymbals" : "")
                             : "No scanned hits"
                         color: style.mutedTextColor
                         font.pixelSize: 11
@@ -775,15 +944,30 @@ Item {
                         font.pixelSize: 12
                     }
 
-                    Repeater {
-                        model: kitPieces
+                    Flickable {
+                        width: parent.width
+                        height: Math.max(36, parent.height - y)
+                        contentWidth: width
+                        contentHeight: selectedNotesColumn.height
+                        clip: true
+                        boundsBehavior: Flickable.StopAtBounds
 
-                        delegate: Text {
+                        Column {
+                            id: selectedNotesColumn
                             width: parent.width
-                            text: (drumkit.isPieceActive(modelData.pieceId) ? "* " : "  ") + modelData.label
-                            color: drumkit.isPieceActive(modelData.pieceId) ? style.activeColor : "white"
-                            font.pixelSize: 12
-                            elide: Text.ElideRight
+                            spacing: 4
+
+                            Repeater {
+                                model: kitPieces
+
+                                delegate: Text {
+                                    width: parent.width
+                                    text: (drumkit.isPieceActive(modelData.pieceId) ? "* " : "  ") + modelData.label
+                                    color: drumkit.isPieceActive(modelData.pieceId) ? style.activeColor : "white"
+                                    font.pixelSize: 12
+                                    elide: Text.ElideRight
+                                }
+                            }
                         }
                     }
                 }
@@ -798,11 +982,17 @@ Item {
                     model: kitPieces
 
                     delegate: Rectangle {
-                        x: modelData.x * kitArea.width
-                        y: modelData.y * kitArea.height
-                        width: modelData.w * kitArea.width
-                        height: modelData.h * kitArea.height
-                        radius: modelData.cymbal ? Math.min(width, height) / 2 : 10
+                        property real slotX: modelData.x * kitArea.width
+                        property real slotY: modelData.y * kitArea.height
+                        property real slotWidth: modelData.w * kitArea.width
+                        property real slotHeight: modelData.h * kitArea.height
+                        property real cymbalSize: Math.min(slotWidth, slotHeight) * 2
+
+                        x: modelData.cymbal ? slotX + (slotWidth - cymbalSize) / 2 : slotX
+                        y: modelData.cymbal ? slotY + (slotHeight - cymbalSize) / 2 : slotY
+                        width: modelData.cymbal ? cymbalSize : slotWidth
+                        height: modelData.cymbal ? cymbalSize : slotHeight
+                        radius: modelData.cymbal ? width / 2 : 10
                         color: drumkit.isPieceActive(modelData.pieceId)
                             ? style.activeColor
                             : (modelData.cymbal ? style.cymbalColor : style.padColor)
