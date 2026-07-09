@@ -12,6 +12,14 @@ Item {
     property int cursorLastTick: -1
     property var activePieces: ({})
     property var unsupportedNotes: []
+    property var trackOptions: []
+    property int selectedTrackIndex: 0
+    property var hitEvents: []
+    property int currentHitIndex: -1
+    property bool hasScannedTrack: false
+    property bool followingPlayback: false
+    property int lastPlaybackTick: -1
+    property int playbackHighlightHoldMs: 160
 
     implicitWidth: 860
     implicitHeight: 230
@@ -44,6 +52,17 @@ Item {
         { pieceId: "tom3", label: "Tom 3", x: 0.67, y: 0.58, w: 0.20, h: 0.25, cymbal: false }
     ]
 
+    Timer {
+        id: playbackHighlightTimer
+        interval: drumkit.playbackHighlightHoldMs
+        repeat: false
+        onTriggered: {
+            if (drumkit.followingPlayback) {
+                drumkit.setDisplayedNotes([]);
+            }
+        }
+    }
+
     function findSegment(e) {
         while (e && e.type != Element.SEGMENT) {
             e = e.parent;
@@ -75,6 +94,154 @@ Item {
         }
 
         return null;
+    }
+
+    function safeLength(value) {
+        if (!value || typeof value.length === "undefined") {
+            return 0;
+        }
+
+        return value.length;
+    }
+
+    function getPartName(part, index) {
+        if (!part) {
+            return "Part " + (index + 1);
+        }
+
+        var candidates = ["partName", "longName", "shortName", "instrumentId"];
+        for (var i = 0; i < candidates.length; ++i) {
+            var value = part[candidates[i]];
+            if (value) {
+                return "" + value;
+            }
+        }
+
+        return "Part " + (index + 1);
+    }
+
+    function getScoreStaffCount() {
+        if (!score) {
+            return 0;
+        }
+
+        if (typeof score.nstaves !== "undefined") {
+            return score.nstaves;
+        }
+
+        if (score.staves && typeof score.staves.length !== "undefined") {
+            return score.staves.length;
+        }
+
+        return 0;
+    }
+
+    function addTrackOption(options, label, partIndex, staffIndex) {
+        options.push({
+            label: label,
+            partIndex: partIndex,
+            staffIndex: staffIndex,
+            startTrack: staffIndex >= 0 ? staffIndex * 4 : -1,
+            endTrack: staffIndex >= 0 ? staffIndex * 4 + 3 : -1
+        });
+    }
+
+    function selectedTrackOption() {
+        if (selectedTrackIndex < 0 || selectedTrackIndex >= trackOptions.length) {
+            return null;
+        }
+
+        return trackOptions[selectedTrackIndex];
+    }
+
+    function rebuildTrackOptions() {
+        if (!score) {
+            trackOptions = [];
+            selectedTrackIndex = 0;
+            return;
+        }
+
+        var options = [];
+        var parts = score.parts;
+
+        if (parts && typeof parts.length !== "undefined") {
+            var staffIndex = 0;
+            for (var i = 0; i < parts.length; ++i) {
+                var part = parts[i];
+                var partName = getPartName(part, i);
+                var partStaves = part ? part.staves : null;
+                var partStaffCount = safeLength(partStaves);
+
+                if (partStaffCount > 0) {
+                    for (var s = 0; s < partStaffCount; ++s) {
+                        var label = partStaffCount > 1
+                            ? partName + " Staff " + (s + 1)
+                            : partName;
+                        addTrackOption(options, label, i, staffIndex);
+                        ++staffIndex;
+                    }
+                } else {
+                    addTrackOption(options, partName, i, staffIndex);
+                    ++staffIndex;
+                }
+            }
+        }
+
+        if (options.length == 0) {
+            var staffCount = getScoreStaffCount();
+            for (var staff = 0; staff < staffCount; ++staff) {
+                addTrackOption(options, "Staff " + (staff + 1), -1, staff);
+            }
+        }
+
+        if (options.length == 0) {
+            addTrackOption(options, "Current selection", -1, -1);
+        }
+
+        trackOptions = options;
+        if (selectedTrackIndex >= trackOptions.length) {
+            selectedTrackIndex = 0;
+        }
+
+        selectCurrentSelectionTrack();
+    }
+
+    function getElementTrack(element) {
+        if (!element) {
+            return -1;
+        }
+
+        if (typeof element.track !== "undefined") {
+            return element.track;
+        }
+
+        if (element.parent && typeof element.parent.track !== "undefined") {
+            return element.parent.track;
+        }
+
+        return -1;
+    }
+
+    function selectCurrentSelectionTrack() {
+        if (!score || trackOptions.length == 0) {
+            return;
+        }
+
+        var selectedElements = score.selection.elements;
+        for (var i = 0; i < selectedElements.length; ++i) {
+            var track = getElementTrack(selectedElements[i]);
+            if (track < 0) {
+                continue;
+            }
+
+            var staffIndex = Math.floor(track / 4);
+            for (var j = 0; j < trackOptions.length; ++j) {
+                if (trackOptions[j].staffIndex == staffIndex) {
+                    selectedTrackIndex = j;
+                    return;
+                }
+            }
+        }
     }
 
     function mapPitchToPiece(pitch) {
@@ -191,6 +358,181 @@ Item {
         unsupportedNotes = unsupported;
     }
 
+    function makeHitEvent(tick, notes) {
+        return {
+            tick: tick,
+            notes: notes
+        };
+    }
+
+    function collectTrackNotes(track, groupedNotes) {
+        var scanCursor = score.newCursor();
+        scanCursor.track = track;
+        scanCursor.rewind(Cursor.SCORE_START);
+
+        while (scanCursor.segment) {
+            var element = scanCursor.element;
+            if (element && element.type == Element.CHORD) {
+                var tick = scanCursor.tick;
+                var key = "" + tick;
+
+                if (!groupedNotes[key]) {
+                    groupedNotes[key] = {
+                        tick: tick,
+                        notes: []
+                    };
+                }
+
+                var chordNotes = element.notes;
+                for (var i = 0; i < chordNotes.length; ++i) {
+                    groupedNotes[key].notes.push(chordNotes[i]);
+                }
+            }
+
+            scanCursor.next();
+        }
+    }
+
+    function scanSelectedTrackEvents() {
+        updateCurrentScore();
+
+        if (!score) {
+            hitEvents = [];
+            currentHitIndex = -1;
+            hasScannedTrack = false;
+            resetPlaybackFollow();
+            setDisplayedNotes([]);
+            return;
+        }
+
+        var option = selectedTrackOption();
+        if (!option || option.startTrack < 0 || option.endTrack < option.startTrack) {
+            hitEvents = [];
+            currentHitIndex = -1;
+            hasScannedTrack = false;
+            resetPlaybackFollow();
+            updateSelection();
+            return;
+        }
+
+        var groupedNotes = {};
+        for (var track = option.startTrack; track <= option.endTrack; ++track) {
+            collectTrackNotes(track, groupedNotes);
+        }
+
+        var ticks = [];
+        for (var key in groupedNotes) {
+            if (groupedNotes.hasOwnProperty(key)) {
+                ticks.push(groupedNotes[key].tick);
+            }
+        }
+
+        ticks.sort(function(a, b) { return a - b; });
+
+        var events = [];
+        for (var i = 0; i < ticks.length; ++i) {
+            var group = groupedNotes["" + ticks[i]];
+            events.push(makeHitEvent(group.tick, group.notes));
+        }
+
+        hitEvents = events;
+        currentHitIndex = hitEvents.length > 0 ? 0 : -1;
+        hasScannedTrack = true;
+        showCurrentHitEvent();
+    }
+
+    function showCurrentHitEvent() {
+        if (currentHitIndex < 0 || currentHitIndex >= hitEvents.length) {
+            setDisplayedNotes([]);
+            return;
+        }
+
+        setDisplayedNotes(hitEvents[currentHitIndex].notes);
+    }
+
+    function previousHitEvent() {
+        if (hitEvents.length == 0) {
+            return;
+        }
+
+        currentHitIndex = Math.max(0, currentHitIndex - 1);
+        showCurrentHitEvent();
+    }
+
+    function nextHitEvent() {
+        if (hitEvents.length == 0) {
+            return;
+        }
+
+        currentHitIndex = Math.min(hitEvents.length - 1, currentHitIndex + 1);
+        showCurrentHitEvent();
+    }
+
+    function resetPlaybackFollow() {
+        followingPlayback = false;
+        lastPlaybackTick = -1;
+        playbackHighlightTimer.stop();
+    }
+
+    function hitIndexForPlaybackRange(fromTick, toTick) {
+        if (hitEvents.length == 0 || toTick < 0) {
+            return -1;
+        }
+
+        var low = 0;
+        var high = hitEvents.length - 1;
+        var result = -1;
+
+        while (low <= high) {
+            var mid = Math.floor((low + high) / 2);
+            var tick = hitEvents[mid].tick;
+
+            if (tick <= toTick) {
+                if (fromTick < 0 || tick > fromTick) {
+                    result = mid;
+                }
+                low = mid + 1;
+            } else {
+                high = mid - 1;
+            }
+        }
+
+        return result;
+    }
+
+    function handlePlaybackPositionChanged(isPlaying, playbackTick) {
+        updateCurrentScore();
+
+        if (!isPlaying) {
+            resetPlaybackFollow();
+            updateSelection();
+            return;
+        }
+
+        followingPlayback = true;
+
+        if (!hasScannedTrack) {
+            scanSelectedTrackEvents();
+        }
+
+        if (hitEvents.length == 0) {
+            lastPlaybackTick = playbackTick;
+            return;
+        }
+
+        var fromTick = playbackTick < lastPlaybackTick ? -1 : lastPlaybackTick;
+        var hitIndex = hitIndexForPlaybackRange(fromTick, playbackTick);
+        lastPlaybackTick = playbackTick;
+
+        if (hitIndex < 0) {
+            return;
+        }
+
+        currentHitIndex = hitIndex;
+        showCurrentHitEvent();
+        playbackHighlightTimer.restart();
+    }
+
     function updateSelection() {
         if (!score) {
             setDisplayedNotes([]);
@@ -213,6 +555,7 @@ Item {
         }
 
         setDisplayedNotes(notes);
+        selectCurrentSelectionTrack();
         cursorLastTick = cursor ? cursor.tick : -1;
     }
 
@@ -220,6 +563,12 @@ Item {
         if (mscore && mscore.curScore && (!score || !mscore.curScore.is(score))) {
             score = mscore.curScore;
             cursor = score.newCursor();
+            selectedTrackIndex = 0;
+            hitEvents = [];
+            currentHitIndex = -1;
+            hasScannedTrack = false;
+            resetPlaybackFollow();
+            rebuildTrackOptions();
             if (typeof cursor.inputStateMode !== "undefined") {
                 cursor.inputStateMode = Cursor.INPUT_STATE_SYNC_WITH_SCORE;
             } else {
@@ -230,6 +579,12 @@ Item {
             score = null;
             cursor = null;
             cursorLastTick = -1;
+            trackOptions = [];
+            selectedTrackIndex = 0;
+            hitEvents = [];
+            currentHitIndex = -1;
+            hasScannedTrack = false;
+            resetPlaybackFollow();
             setDisplayedNotes([]);
         }
     }
@@ -241,6 +596,19 @@ Item {
             return;
         }
 
+        if (mscore && typeof mscore.isPlaying !== "undefined") {
+            if (mscore.isPlaying) {
+                handlePlaybackPositionChanged(true, mscore.playbackPositionTick);
+                return;
+            }
+
+            if (followingPlayback) {
+                resetPlaybackFollow();
+                updateSelection();
+                return;
+            }
+        }
+
         if (selectionChanged || cursor.tick != cursorLastTick) {
             updateSelection();
         }
@@ -248,6 +616,7 @@ Item {
 
     function onRun() {
         updateCurrentScore();
+        rebuildTrackOptions();
         updateSelection();
     }
 
@@ -285,6 +654,120 @@ Item {
                         font.bold: true
                     }
 
+                    ComboBox {
+                        id: trackComboBox
+                        width: parent.width
+                        height: 30
+                        model: trackOptions
+                        textRole: "label"
+                        currentIndex: selectedTrackIndex
+                        onActivated: {
+                            selectedTrackIndex = index;
+                            scanSelectedTrackEvents();
+                        }
+
+                        background: Rectangle {
+                            color: drumkit.darkMode ? "#1F2225" : "#FFFFFF"
+                            border.color: style.strokeColor
+                            radius: 4
+                        }
+
+                        contentItem: Text {
+                            leftPadding: 8
+                            rightPadding: 8
+                            text: trackOptions.length > 0 && selectedTrackIndex >= 0 && selectedTrackIndex < trackOptions.length
+                                ? trackOptions[selectedTrackIndex].label
+                                : ""
+                            color: style.textColor
+                            verticalAlignment: Text.AlignVCenter
+                            elide: Text.ElideRight
+                            font.pixelSize: 12
+                        }
+
+                        delegate: ItemDelegate {
+                            width: trackComboBox.width
+                            height: 28
+
+                            background: Rectangle {
+                                color: highlighted
+                                    ? style.activeColor
+                                    : (drumkit.darkMode ? "#303437" : "#FFFFFF")
+                            }
+
+                            contentItem: Text {
+                                text: modelData.label
+                                color: highlighted ? "white" : style.textColor
+                                verticalAlignment: Text.AlignVCenter
+                                elide: Text.ElideRight
+                                font.pixelSize: 12
+                            }
+                        }
+                    }
+
+                    Row {
+                        width: parent.width
+                        height: 26
+                        spacing: 4
+
+                        ToolButton {
+                            id: previousHitButton
+                            width: 32
+                            height: parent.height
+                            enabled: hitEvents.length > 0 && currentHitIndex > 0
+                            onClicked: previousHitEvent()
+
+                            contentItem: Text {
+                                text: "<"
+                                color: previousHitButton.enabled ? style.textColor : style.mutedTextColor
+                                horizontalAlignment: Text.AlignHCenter
+                                verticalAlignment: Text.AlignVCenter
+                            }
+                        }
+
+                        ToolButton {
+                            width: parent.width - previousHitButton.width - nextHitButton.width - 8
+                            height: parent.height
+                            onClicked: scanSelectedTrackEvents()
+
+                            contentItem: Text {
+                                text: "Scan"
+                                color: style.textColor
+                                horizontalAlignment: Text.AlignHCenter
+                                verticalAlignment: Text.AlignVCenter
+                                font.pixelSize: 12
+                            }
+                        }
+
+                        ToolButton {
+                            id: nextHitButton
+                            width: 32
+                            height: parent.height
+                            enabled: hitEvents.length > 0 && currentHitIndex + 1 < hitEvents.length
+                            onClicked: nextHitEvent()
+
+                            contentItem: Text {
+                                text: ">"
+                                color: nextHitButton.enabled ? style.textColor : style.mutedTextColor
+                                horizontalAlignment: Text.AlignHCenter
+                                verticalAlignment: Text.AlignVCenter
+                            }
+                        }
+                    }
+
+                    Text {
+                        width: parent.width
+                        text: !hasScannedTrack
+                            ? "Not scanned"
+                            : followingPlayback
+                            ? "Playing tick " + lastPlaybackTick
+                            : hitEvents.length > 0
+                            ? "Hit " + (currentHitIndex + 1) + " of " + hitEvents.length + " / tick " + hitEvents[currentHitIndex].tick
+                            : "No scanned hits"
+                        color: style.mutedTextColor
+                        font.pixelSize: 11
+                        elide: Text.ElideRight
+                    }
+
                     Text {
                         width: parent.width
                         text: "Selected notes"
@@ -298,7 +781,7 @@ Item {
                         delegate: Text {
                             width: parent.width
                             text: (drumkit.isPieceActive(modelData.pieceId) ? "* " : "  ") + modelData.label
-                            color: drumkit.isPieceActive(modelData.pieceId) ? style.activeColor : style.mutedTextColor
+                            color: drumkit.isPieceActive(modelData.pieceId) ? style.activeColor : "white"
                             font.pixelSize: 12
                             elide: Text.ElideRight
                         }

@@ -7,12 +7,12 @@ MUDock.DockPanelView {
     property var root: null
     property var mscore: null
     property string panelObjectName: ""
-    readonly property var fretboard: fretcomponent
+    readonly property var drumKit: drumKitComponent
 
     objectName: panelObjectName
     title: "Drum Kit Visualizer"
 
-    height: fretcomponent.implicitHeight
+    height: drumKitComponent.implicitHeight
     minimumHeight: root.horizontalPanelMinHeight
     maximumHeight: root.horizontalPanelMaxHeight
 
@@ -26,7 +26,7 @@ MUDock.DockPanelView {
     navigationSection: root.navigationPanelSec(dockPanelView.location)
 
     DrumKitComponent {
-        id: fretcomponent
+        id: drumKitComponent
         anchors.fill: parent
         mscore: dockPanelView.mscore
     }

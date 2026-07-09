@@ -5,15 +5,15 @@ This project starts from the existing MuseScore Studio fretboard plugin and will
 ## Current Starting Point
 
 - `DrumKitVisualizer.qml` owns the MuseScore plugin metadata, MuseScore 4 dock-panel injection, and score-state polling.
-- The legacy `FretboardComponent.qml` mixed score reading, note mapping, fretboard rendering, and tablature editing in one large component.
-- The MuseScore 4 dock panel is loaded from `.qml.txt` support files so helper components are not exposed to MuseScore's plugin scanner.
+- `components/DrumKitComponent.qml` owns the current drum kit UI, mapping, track selector, scanning, manual navigation, and playback highlighting.
+- The MuseScore 4 dock panel is loaded from real QML support components under `components/`.
 - The current plugin is selection-driven and already knows how to react to score changes.
 
 Useful existing anchors:
 
 - `DrumKitVisualizer.qml`: dock setup and update timer.
-- `legacy/FretboardComponent.qml.txt`: old selection reading, displayed-note state, visual grid rendering, and note-editing behavior for reference.
-- Dock panel files: title/object name/component embedding.
+- `components/DrumKitComponent.qml`: drum kit rendering, note mapping, track scan state, and playback follow handling.
+- `components/MU40DrumKitDockPanel.qml` and `components/MU44DrumKitDockPanel.qml`: title/object name/component embedding.
 
 ## Product Goal
 
@@ -73,11 +73,10 @@ Status: implemented, pending in-MuseScore verification.
 
 Notes:
 
-- Added the drum kit component as `legacy/DrumKitComponent.qml.txt`.
-- Wired the `.qml.txt` MuseScore 4 dock panel support files to host the drum kit component.
+- Added the drum kit component and MuseScore 4 dock panel support files under `components/`.
 - The plugin now highlights selected notes on a simple kit layout.
 - Unsupported selected notes are shown in a side panel.
-- The original fretboard component remains in the repo as `legacy/FretboardComponent.qml.txt` for reference while the new direction stabilizes.
+- Removed the original fretboard component and other legacy QML text files after the drum-kit direction stabilized.
 - First in-MuseScore visual check confirmed the dock panel loads. Follow-up polish improved dark-mode label contrast and tightened the kit layout.
 
 ### Phase 2: Drum Mapping
@@ -104,16 +103,18 @@ Notes:
 - Flattened the mapping into the inline drum kit component using plain `switch` functions, keeping the Phase 1 component shape that loaded successfully.
 - MuseScore plugin manager treated every top-level `.qml` support file as a plugin.
 - MuseScore also scanned support `.qml` files inside `components/`, so the plugin now uses a single real `.qml` entry file: `DrumKitVisualizer.qml`.
-- Former support components were moved to `legacy/*.qml.txt` so MuseScore cannot register them as plugins while the plugin can still load them explicitly.
+- Former support components were temporarily moved to `legacy/*.qml.txt` during plugin-scanner debugging.
 - A pure inline dock-panel recreation appeared floating over MuseScore instead of docking. Restored the original `DockPanelView` approach through `.qml.txt` support files.
 - MuseScore logs showed the dock component was not ready, followed by null dereferences on `pluginDockPanel.visible` and `fretboard.mscore`. Added component load error logging, null guards, and passed the panel object name explicitly into the dock support component.
 - Follow-up logs showed the plugin action dispatching but no UI and no plain `console.log()` output. Added `console.warn()` diagnostics plus a visible debug panel when the MuseScore 4 dock setup fails before creating a `fretboard` item.
-- Logs then showed `Loader is not a type` in `legacy/MU44FretboardDockPanel.qml.txt`. Added the missing `QtQuick 2.6` import to both MuseScore 4 dock support files.
-- The installed plugin still reported `Loader is not a type`, so the dock support files were changed to avoid `Loader` entirely and create `DrumKitComponent.qml.txt` with `Qt.createComponent()`.
+- Logs then showed `Loader is not a type` in the MuseScore 4 dock support file. Added the missing `QtQuick 2.6` import to both MuseScore 4 dock support files.
+- The installed plugin still reported `Loader is not a type`, so the dock support files were temporarily changed to avoid `Loader` entirely and create the drum kit component with `Qt.createComponent()`.
 - Logs then showed MuseScore dock assertions when toggling the piano keyboard immediately after creating the custom dock panel. Moved the show/toggle sequence into a short timer so MuseScore can finish attaching the native dock widget first.
 - Fixed repeated `Unable to assign [undefined] to QColor` warnings by avoiding `style.pieceTextColor` in the delegate and using a direct dark-mode color expression.
 - MuseScore developer guidance clarified that Plugin Manager should only display QML files whose root object is `MuseScore`. Reverted active support files back to real `.qml` components under `components/`, with only `DrumKitVisualizer.qml` using a `MuseScore` root. This restores the original dock loading context instead of the problematic `.qml.txt` workaround.
 - Current working state: `Drum Kit Visualizer` version `0.6.0` loads and docks correctly with real `.qml` support components. Plugin Manager still shows extra invalid entries for helper files with `version undefined`; this is accepted temporarily and will be handled later after the visualizer behavior is stable.
+- The unused `legacy/` folder has been removed.
+- The active MuseScore 4 dock panel wrappers were renamed from `MU40FretboardDockPanel.qml` / `MU44FretboardDockPanel.qml` to `MU40DrumKitDockPanel.qml` / `MU44DrumKitDockPanel.qml`, and active `fretboard`/`fretcomponent` identifiers were renamed to `drumKit`/`drumKitComponent`.
 - The mapping still needs validation against MuseScore Studio drumset data and the user's preferred drum notation conventions.
 
 ### Phase 3: Track Dropdown
@@ -126,7 +127,17 @@ Goal: choose which score line should drive the visualizer.
 - Default to the current selection's staff/part when possible.
 - Refresh the dropdown when the score changes.
 
-Status: not started.
+Status: partially implemented, pending in-MuseScore validation.
+
+Notes:
+
+- Added a dropdown to the left-side drum kit panel.
+- The selector attempts to discover score parts/staves via the MuseScore plugin API.
+- If part/staff metadata is unavailable, it falls back to generic `Staff N` labels.
+- If no score structure can be discovered, it falls back to `Current selection`.
+- The selected target stores staff-level track bounds using MuseScore's conventional four-voices-per-staff track layout.
+- Selection changes try to default the dropdown to the staff containing the selected note.
+- The dropdown now provides the target used by the Phase 4 scan controls.
 
 ### Phase 4: Timeline Scanning
 
@@ -138,7 +149,20 @@ Goal: read all relevant notes from the selected track.
 - Convert each hit event into kit-piece state through the mapping table.
 - Keep enough raw data to debug unsupported notes.
 
-Status: not started.
+Status: partially implemented, pending in-MuseScore validation.
+
+Notes:
+
+- Added `Scan`, previous-hit, and next-hit controls below the track dropdown.
+- `Scan` reads the selected staff target across its four MuseScore voice tracks.
+- Notes are grouped by cursor tick so concurrent notes become one hit event.
+- The current hit event is rendered through the existing drum-kit mapping.
+- The UI shows hit index, total hit count, and tick value.
+- First in-MuseScore validation confirmed scanning works: the plugin found hit events and displayed concurrent kit pieces for the first scanned tick.
+- Track changes now trigger a fresh scan automatically.
+- The scan status distinguishes `Not scanned`, scanned hits, and scanned-with-no-hits states.
+- Scan results are cleared when switching scores to avoid stale hit counts.
+- This is a manual scan/navigation flow only; playback following remains Phase 5.
 
 ### Phase 5: Navigation And Sync
 
@@ -149,7 +173,20 @@ Goal: make the plugin useful while composing or inspecting a score.
 - Follow current score selection/cursor when possible.
 - Investigate whether playback-position following is available and reliable in MuseScore Studio 4.
 
-Status: not started.
+Status: partially implemented, pending validation with the custom MuseScore playback-position API.
+
+Notes:
+
+- Previous-hit and next-hit controls are available for stepping through the scanned hit list.
+- The displayed hit jumps to the selected scanned event and shows its index and tick.
+- In-MuseScore validation showed a synced plugin cursor remains at tick `0` during playback, so it cannot drive playback follow mode.
+- Stock MuseScore's documented plugin limitations confirm plugins cannot read playback caret/cursor/position.
+- Removed the temporary playback-follow diagnostics and experimental `MuseScore.Playback` probe to keep the plugin stable.
+- The custom local MuseScore build now exposes `isPlaying`, `playbackPositionTick`, and `playbackPositionChanged()` on the plugin root object.
+- The plugin now listens to `onPlaybackPositionChanged` and forwards the current playback tick into the drum kit component.
+- The existing dock timer also polls `isPlaying` and `playbackPositionTick` as a fallback while playback is running.
+- Playback follow auto-scans the selected track if needed, finds scanned hit events crossed by the current playback tick, and briefly highlights the matching drum kit piece or concurrent set of pieces.
+- The normal selection polling path now pauses while playback is running so it does not overwrite playback highlights.
 
 ### Phase 6: Visual Refinement
 
@@ -169,11 +206,11 @@ Goal: stabilize the project after the main behavior works.
 
 - Decide whether MuseScore 3 compatibility is still required.
 - Remove fretboard-specific editing code if the plugin is visualization-only.
-- Rename files/components from fretboard terminology to drum-kit terminology.
+- Finish removing any remaining fretboard terminology from historical docs and non-user-facing comments.
 - Update metadata/category.
 - Test on the target MuseScore Studio version.
 
-Status: not started.
+Status: partially implemented.
 
 ## Open Questions
 

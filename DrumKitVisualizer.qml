@@ -9,8 +9,8 @@ MuseScore {
     description: "Drum kit visualizer for selected MuseScore notes"
     requiresScore: compatibility.useApi4
 
-    implicitWidth: fretLoader.item ? fretLoader.item.implicitWidth : 0
-    implicitHeight: fretLoader.item ? fretLoader.item.implicitHeight : 0
+    implicitWidth: drumKitLoader.item ? drumKitLoader.item.implicitWidth : 0
+    implicitHeight: drumKitLoader.item ? drumKitLoader.item.implicitHeight : 0
 
     // Special comments for MuseScore 4.4 plugin metadata handling.
     // For some reason these comments don't work if put after the QtObject below.
@@ -37,12 +37,12 @@ MuseScore {
     }
 
     readonly property string pluginPanelObjectName: "DrumKitPluginPanel"
-    readonly property var fretboard: pluginDockPanel ? pluginDockPanel.fretboard : fretLoader.item
+    readonly property var drumKit: pluginDockPanel ? pluginDockPanel.drumKit : drumKitLoader.item
     property var pluginDockPanel: null
     property string debugMessage: ""
 
     Loader {
-        id: fretLoader
+        id: drumKitLoader
         source: compatibility.useApi4 ? "" : "components/DrumKitComponent.qml"
         onLoaded: item.mscore = plugin
     }
@@ -105,7 +105,7 @@ MuseScore {
             }
 
             if (!pluginDockPanel) {
-                var pluginDockComponent = Qt.createComponent(compatibility.useApi44 ? "components/MU44FretboardDockPanel.qml" : "components/MU40FretboardDockPanel.qml");
+                var pluginDockComponent = Qt.createComponent(compatibility.useApi44 ? "components/MU44DrumKitDockPanel.qml" : "components/MU40DrumKitDockPanel.qml");
                 if (pluginDockComponent.status != Component.Ready) {
                     debugLog("couldn't load dock panel: " + pluginDockComponent.errorString());
                     return;
@@ -154,8 +154,8 @@ MuseScore {
             cmd("toggle-piano-keyboard");
         }
 
-        if (fretboard) {
-            fretboard.onRun();
+        if (drumKit) {
+            drumKit.onRun();
         }
         updateTimer.updateState();
         debugLog("dock show command completed");
@@ -171,13 +171,13 @@ MuseScore {
         interval: 33 // ms
         repeat: true
         onTriggered: {
-            if (fretboard) {
-                fretboard.updateState(true);
+            if (drumKit) {
+                drumKit.updateState(true);
             }
         }
 
         function updateState() {
-            if (fretboard && fretboard.mscore == plugin && fretboard.visible && Qt.application.state == Qt.ApplicationActive) {
+            if (drumKit && drumKit.mscore == plugin && drumKit.visible && Qt.application.state == Qt.ApplicationActive) {
                 start();
             } else {
                 stop();
@@ -186,7 +186,7 @@ MuseScore {
     }
 
     Connections {
-        target: fretboard
+        target: drumKit
         enabled: compatibility.useApi4
         function onVisibleChanged() {
             updateTimer.updateState();
@@ -205,9 +205,15 @@ MuseScore {
         if (compatibility.useApi4) {
             // MuseScore 4 doesn't yet provide this signal, no handling for now.
         } else {
-            if (fretboard) {
-                fretboard.updateState(state.selectionChanged);
+            if (drumKit) {
+                drumKit.updateState(state.selectionChanged);
             }
+        }
+    }
+
+    onPlaybackPositionChanged: {
+        if (drumKit) {
+            drumKit.handlePlaybackPositionChanged(isPlaying, playbackPositionTick);
         }
     }
 
@@ -217,13 +223,13 @@ MuseScore {
             addPluginToDockMU4();
         }
 
-        if (fretboard) {
-            fretboard.onRun();
+        if (drumKit) {
+            drumKit.onRun();
         }
     }
 
     Rectangle {
-        visible: compatibility.useApi4 && debugMessage.length > 0 && !fretboard
+        visible: compatibility.useApi4 && debugMessage.length > 0 && !drumKit
         width: 520
         height: 76
         color: "#303437"
